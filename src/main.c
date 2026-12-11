@@ -29,7 +29,8 @@
 #define MENSAJE_DONE_CRC "1Done 686C"
 
 //Si pongo 128 provoca un stackoverflow y no se porque
-#define MAX_UART_BUFFER_SIZE 80         //Cantidad de bytes que lee la UART antena cada vez
+#define MAX_UART_BUFFER_SIZE 200         //Cantidad de bytes que lee la UART antena cada vez
+//#define MAX_UART_BUFFER_SIZE 80
 
 
 bool debugConsoleEnabled=false; 

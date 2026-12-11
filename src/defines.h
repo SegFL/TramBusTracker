@@ -12,8 +12,9 @@
 
 
 
-#define SIZE_PAYLOAD 128        //Tamaño maximo - 1 permitido de un TAG. O sea si el valor es 128 se permiten tags de hasta 127 caracteres.
+#define SIZE_PAYLOAD 200        //Tamaño maximo - 1 permitido de un TAG. O sea si el valor es 128 se permiten tags de hasta 127 caracteres.
                                 // NO se incluyen en esta cuenta /n ni /r
+//#define SIZE_PAYLOAD 128
 
 //Boton / Sensor inductivo
 #define DI_1 GPIO_NUM_36
