@@ -272,6 +272,7 @@ bool TAGInit(){
     }
 
     if(sd == true){
+        cargarArchivoConfiguracion();
         if(readTAGFile(TAG_FILE) == true){
             file = true;
             write_register(SD_FILE, STATE_OK);
@@ -289,7 +290,7 @@ bool TAGInit(){
         }
         
 
-        cargarArchivoConfiguracion();
+
         
 
         return true;
