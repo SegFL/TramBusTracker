@@ -288,10 +288,9 @@ bool buscarTAG(const char *tag_buscado) {
     // Búsqueda en el buffer precargado en memoria RAM
     for (uint16_t i = 0; i < total_lineas_ram; i++) {
         if (strcmp(buffer[i], tag_buscado) == 0) {
-            if(read_register(FLAG_DEBUG_0)!=0){
-                ESP_LOGI(TAG, "TAG encontrado en RAM [indice %u]: %s", i, tag_buscado);
-                return true;
-            }
+            if(read_register(FLAG_DEBUG_0)!=0)ESP_LOGI(TAG, "TAG encontrado en RAM [indice %u]: %s", i, tag_buscado);
+            return true;
+           
                 
         }
     }

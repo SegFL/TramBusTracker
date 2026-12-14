@@ -26,7 +26,7 @@ bool digitalOutputsInit(){
     gpio_set_direction(DO_4, GPIO_MODE_OUTPUT);
     gpio_set_level(DO_4,1);
 
-    return true;
+    //return true; // cambiado, posible causa de falla de salida
 }
 
 void digitalOutputsUpdate(){

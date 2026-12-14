@@ -157,6 +157,7 @@ void app_main() {
     write_register(MODO_CRC_ENABLED,0xFF);
     write_register(ANTENA_INITIALIZED,0XFF);
     write_register(MODO_MUTE,0XFF);
+    write_register(WATCH_UART,0);//Incializo el flag del Watdog
 
 
     xTaskCreate(digitalInputsTask,"digitalTask",2*1024,NULL,1,NULL);
@@ -164,17 +165,6 @@ void app_main() {
 
     //Aca ya inicilizo la sd y la configuracion de config.txt
     xTaskCreate(TAGFileTask,"TAGFileTask",2*8192,NULL,1,NULL);
-
-
-
-
-
-
-
-    
-
-
-
 
 
     xTaskCreate(digitalOutputsTask,"DOTask",1024,NULL,1,NULL);
@@ -334,8 +324,9 @@ void leerTramas(unsigned char init_done){
 
         }break;
         case mensaje:{
-            len = myReadUart(UART_ANTENA,rx_buffer,MAX_UART_BUFFER_SIZE,100);
+            len = myReadUart(UART_ANTENA,rx_buffer,MAX_UART_BUFFER_SIZE,220);
             if(len>0){
+                write_register(WATCH_UART,1);//Flag de WatchDog UART
                 uint8_t size = buscarFinDeLinea(rx_buffer,len,"\r\n");
                 if(size>3 && size<255){ 
                         //Si el num de seq es impar lo descarto
