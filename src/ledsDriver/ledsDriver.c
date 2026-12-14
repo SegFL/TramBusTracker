@@ -73,11 +73,6 @@ bool ledsDriverInit(){
 
     ledsDriverUpdate();
 
-
-
-    
-
-
 }
 
 unsigned char ledsDriverUpdate(){

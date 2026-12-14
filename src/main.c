@@ -88,6 +88,7 @@ void ledsDriverTask(void*pvParameters);
 void transmitUartBridgeTASK(void* pvParameters);
 void leerSensorInductivoTask(void* pvParameters);
 void ledAntenaConfiguradaTask(void* pvParameters);
+void watch_dog_serialTask(void* pvParameters);
 
 
 /*
@@ -206,6 +207,9 @@ void app_main() {
     if(debugConsoleEnabled==true)
         xTaskCreate(userTask,"userTask",2*2048,NULL,3,NULL);
 
+    //Creo la tarea, para supervisar la UART
+     xTaskCreate(watch_dog_serialTask,"watch",512,NULL,3,NULL);
+
 
 
     
@@ -218,7 +222,27 @@ void app_main() {
         vTaskDelay(pdMS_TO_TICKS(300));
     }
 }
+void watch_dog_serialTask(void* pvParameters){
+    unsigned char st;
 
+    
+    while(1){
+        vTaskDelay(pdMS_TO_TICKS(120000));//Que sean 2 minutos para que no se reinicie el sistema por un error de la UART
+        if(read_register(WATCH_UART)==0){
+            ESP_LOGE("WATCHDOG","No se recibieron datos de la UART antena en 1 segundo, reiniciando el sistema");
+            //Poner rapido el led de la UART
+            //Hacer flush de la uart
+            st = read_register(ANTENA_INITIALIZED);
+            if(st==0x01)
+            {
+                write_register(ANTENA_INITIALIZED,0x02);
+            }
+        }else{
+            write_register(WATCH_UART,0);
+        }
+        
+    }
+}
 
 void TAGFileTask(void* pvParameters){
 
@@ -327,6 +351,10 @@ void leerTramas(unsigned char init_done){
             len = myReadUart(UART_ANTENA,rx_buffer,MAX_UART_BUFFER_SIZE,220);
             if(len>0){
                 write_register(WATCH_UART,1);//Flag de WatchDog UART
+                //Luego si el Led de Run no esta en uno, lo pongo en 1 para que se vea que esta recibiendo datos de la UART antena
+                if(read_register(ANTENA_INITIALIZED)==0)    
+                    write_register(ANTENA_INITIALIZED,0x01);        
+                    
                 uint8_t size = buscarFinDeLinea(rx_buffer,len,"\r\n");
                 if(size>3 && size<255){ 
                         //Si el num de seq es impar lo descarto

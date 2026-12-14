@@ -38,8 +38,11 @@ enum data {
     MODO_MUTE,              //Si esta en 1 el codigo solo funciona como puente 232-422
     ANTENA_INITIALIZED,
     TAGS_LEIDOS,
-    DIM_DATOS,
-    WATCH_UART
+    WATCH_UART,
+    CONTADOR_TAGS_HABILITADOS,
+    CONTADOR_TAGS_RECIBIDOS,
+    DIM_DATOS
+    
 };
 
 
