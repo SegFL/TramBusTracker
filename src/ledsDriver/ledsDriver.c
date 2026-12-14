@@ -138,15 +138,15 @@ void updateStates(){
     if(st == 0xFF){                 // sin definir: fijo
         leds[2].titilante_flag = true;
         leds[2].periodo        = LED_TAG_BASE_ANTENA*4;
-        leds[2].contador==0;
+        leds[2].contador=0;
     }else if(st == 0x02){           // configurando: rápido
         leds[2].titilante_flag = true;
         leds[2].periodo        = LED_TAG_BASE_ANTENA/4;
-        leds[2].contador==0;
+        leds[2].contador=0;
     }else if(st == 0x01){           // lista: lento
         leds[2].titilante_flag = true;
         leds[2].periodo        = LED_TAG_BASE_ANTENA*2;
-        leds[2].contador==0;
+        leds[2].contador=0;
     }
    
 

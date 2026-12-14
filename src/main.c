@@ -21,7 +21,8 @@
 
 #define PREFIJO_MODEL "Model"
 #define PREFIJO_COPY "Copy"
-#define MENSAJE_MODO_ERRORES "#01````\x0D"
+//#define MENSAJE_MODO_ERRORES "#01````\x0D"
+#define MENSAJE_MODO_ERRORES "#01\x0D"
 #define MENSAJE_MODO_READER "#00\x0D"
 #define MENSAJE_DONE "Done"
 #define MENSAJE_2 "#611\x0D"
@@ -641,9 +642,12 @@ void sendConfirmation(uint8_t num_seq, uint8_t confirmation_character) {
     tx_frame[3] = crc >> 8;   // Byte alto del CRC
     tx_frame[4] = crc & 0xFF; // Byte bajo del CRC*/
    // tx_frame[5] = '\r'; 
-    uart_write_bytes(UART_BRIDGE, (const char*)buffer, 8);
-    uart_write_bytes(UART_ANTENA, (const char*)buffer, 8);
-    uart_write_bytes(UART_DEBUG,  (const char*)buffer, 8);
+   if(num_seq=='0' || num_seq=='2'|| num_seq=='4'|| num_seq=='6'|| num_seq=='8'|| num_seq=='A'|| num_seq=='C'|| num_seq=='E')
+   {
+        uart_write_bytes(UART_BRIDGE, (const char*)buffer, 8);
+        uart_write_bytes(UART_ANTENA, (const char*)buffer, 8);
+        uart_write_bytes(UART_DEBUG,  (const char*)buffer, 8);
+    }
 }
 
 
