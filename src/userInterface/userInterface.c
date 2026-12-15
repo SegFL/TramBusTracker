@@ -497,6 +497,14 @@ void printDataNames(void)
     writeSerialCom("MODO_CRC_ENABLED");  
     moveCursor(i++, 1);
 
+    writeSerialComln("WATCH_UART");
+    moveCursor(i++, 1);
+
+    writeSerialComln("CONTADOR_TAGS_HABILITADOS");
+    moveCursor(i++, 1);
+    writeSerialComln("CONTADOR_TAGS_RECIBIDOS");
+    moveCursor(i++, 1);
+
     writeSerialCom("---------------------------------------------");
 }
 
@@ -621,6 +629,22 @@ void printDataValues(void)
     moveCursor(i++, 35);
     snprintf(buffer, sizeof(buffer), "%u", read_register(MODO_CRC_ENABLED));        
     writeSerialCom(buffer);
+
+
+
+    moveCursor(i++, 35);
+    snprintf(buffer, sizeof(buffer), "%u", read_register(WATCH_UART));        
+    writeSerialCom(buffer);
+
+    moveCursor(i++, 35);
+    snprintf(buffer, sizeof(buffer), "%u", read_register(CONTADOR_TAGS_HABILITADOS));        
+    writeSerialCom(buffer);
+
+    moveCursor(i++, 35);
+    snprintf(buffer, sizeof(buffer), "%u", read_register(CONTADOR_TAGS_RECIBIDOS));        
+    writeSerialCom(buffer);
+
+
 
 
     writeSerialCom("\033[u");   // restaura posición: el próximo mensaje de otro módulo continúa ahí

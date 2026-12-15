@@ -176,21 +176,17 @@ void app_main() {
     //Espero 1 segundo hasta que se halla leido la SD, si no se llego a leer el modo MUTE no va a funcionar
     vTaskDelay(pdMS_TO_TICKS(1000));
     
-    //Si estoy en modo MUTE solo necesito inicilizar la SD, las UARTS y la tarea TAG_
-    if(read_register(MODO_MUTE)==1){
-        static uint8_t rx_buffer[MAX_UART_BUFFER_SIZE];
-        while(1){
-            //Me quedo retransmitiendo lo de la antena,
-            myReadUart(UART_ANTENA,rx_buffer,1,10);
-        }
-            
+
+
+    //Me quedo esperando a que se lea el archivo de configuracion
+    while(read_register(MODO_MUTE)==0xFF){
+        vTaskDelay(pdMS_TO_TICKS(1000));    
     }
+
 
     xTaskCreate(leerSensorInductivoTask,"leerSensorInductivo",1024,NULL,1,NULL);
     // 1. Crear la cola con espacio para 10 paquetes
     xQueueMsg = xQueueCreate(10, sizeof(PaqueteMensaje_t));
-
-
 
     if (xQueueMsg != NULL) {
         // 2. Crear las dos tareas
@@ -208,13 +204,7 @@ void app_main() {
         xTaskCreate(userTask,"userTask",2*2048,NULL,3,NULL);
 
     //Creo la tarea, para supervisar la UART
-     xTaskCreate(watch_dog_serialTask,"watch",512,NULL,3,NULL);
-
-
-
-    
-
-
+    xTaskCreate(watch_dog_serialTask,"watch",1024,NULL,3,NULL);//CON 512 NO fUNCIONA, PROBAR CON 1024
 
     while(1){
 
@@ -222,17 +212,21 @@ void app_main() {
         vTaskDelay(pdMS_TO_TICKS(300));
     }
 }
+
+
 void watch_dog_serialTask(void* pvParameters){
     unsigned char st;
-
     
     while(1){
-        vTaskDelay(pdMS_TO_TICKS(120000));//Que sean 2 minutos para que no se reinicie el sistema por un error de la UART
+        vTaskDelay(pdMS_TO_TICKS(480000));//Que sean x minutos para que no se reinicie el sistema por un error de la UART
         if(read_register(WATCH_UART)==0){
-            ESP_LOGE("WATCHDOG","No se recibieron datos de la UART antena en 1 segundo, reiniciando el sistema");
+            //ESP_LOGE("WATCHDOG","No se recibieron datos de la UART antena en 1 segundo, reiniciando el sistema");
             //Poner rapido el led de la UART
             //Hacer flush de la uart
             st = read_register(ANTENA_INITIALIZED);
+            //aca
+            uart_flush_input(UART_ANTENA);
+
             if(st==0x01)
             {
                 write_register(ANTENA_INITIALIZED,0x02);
@@ -243,6 +237,7 @@ void watch_dog_serialTask(void* pvParameters){
         
     }
 }
+
 
 void TAGFileTask(void* pvParameters){
 
@@ -348,11 +343,12 @@ void leerTramas(unsigned char init_done){
 
         }break;
         case mensaje:{
+            //Leo hasta 220 bytes porque existen tags de 198.
             len = myReadUart(UART_ANTENA,rx_buffer,MAX_UART_BUFFER_SIZE,220);
             if(len>0){
                 write_register(WATCH_UART,1);//Flag de WatchDog UART
                 //Luego si el Led de Run no esta en uno, lo pongo en 1 para que se vea que esta recibiendo datos de la UART antena
-                if(read_register(ANTENA_INITIALIZED)==0)    
+                if(read_register(ANTENA_INITIALIZED)!=0x01)    
                     write_register(ANTENA_INITIALIZED,0x01);        
                     
                 uint8_t size = buscarFinDeLinea(rx_buffer,len,"\r\n");
