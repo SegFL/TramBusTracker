@@ -41,6 +41,9 @@ enum data {
     WATCH_UART,
     CONTADOR_TAGS_HABILITADOS,
     CONTADOR_TAGS_RECIBIDOS,
+    MODO_RESET,             //Si esta en 1 significa que se reinicia la configuracion de la antena
+    MODO_RESET_TERMINADO,   //Si esta en 1 significa que se ha terminado el reset de la configuracion de la antena
+    MODO_RESET_ESTADO,      //Indica el estado del reset de la antena (0=sin reset, 1=comenzo, 2=termino, 3=fallo)
     DIM_DATOS
     
 };

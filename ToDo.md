@@ -37,4 +37,4 @@ Cuando esta iniciando la esp32 se prende el rele por un instante.
 En modo CRC si fuerzo una salida de rele desde la consola se activa y sobreescribe al instante.
 
 
-El modo CRC en 1 no esta del todo probado
+Cuando no tengo SD no funciona el bridge, si hay una sd vacia funciona.

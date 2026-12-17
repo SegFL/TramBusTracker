@@ -1,5 +1,5 @@
 
-#define FIRMWARE_VERSION "1.2.0"
+#define FIRMWARE_VERSION "1.3.0"
 
 #define LEER_ARCHIVO_RAM
 
@@ -12,7 +12,7 @@
 
 
 
-#define SIZE_PAYLOAD 200        //Tamaño maximo - 1 permitido de un TAG. O sea si el valor es 128 se permiten tags de hasta 127 caracteres.
+#define SIZE_PAYLOAD 256        //Tamaño maximo - 1 permitido de un TAG. O sea si el valor es 128 se permiten tags de hasta 127 caracteres.
                                 // NO se incluyen en esta cuenta /n ni /r
 //#define SIZE_PAYLOAD 128
 
