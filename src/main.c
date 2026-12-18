@@ -114,6 +114,25 @@ void ledAntenaConfiguradaTask(void* pvParameters);
 void watch_dog_serialTask(void* pvParameters);
 
 
+
+/* ---- Agregar arriba en main.c (o en un .h) ---- */
+typedef enum : uint8_t {
+    MODO_ANTENA_DESCONOCIDO = 0,
+    MODO_ANTENA_BASICO      = 1,
+    MODO_ANTENA_ECP         = 2,
+    MODO_ANTENA_FALLO       = 3
+} modo_antena_t;
+
+typedef enum : uint8_t {
+    RESP_TIMEOUT = 0,
+    RESP_DONE    = 1,
+    RESP_ERROR   = 2
+} resp_antena_t;
+
+
+void serialTaskTest();
+modo_antena_t detectarModo(void);
+
 /*
 ---------------------------Funciones privadas 
 */
@@ -177,6 +196,7 @@ void app_main() {
     write_register(ANTENA_INITIALIZED,0XFF);
     write_register(MODO_MUTE,0XFF);
     write_register(MODO_RESET,0XFF);
+    write_register(MODO_CRC_ENABLED_SD,0xFF);
     write_register(WATCH_UART,0);//Incializo el flag del Watdog
 
 
@@ -216,7 +236,7 @@ void app_main() {
     if (xQueueMsg != NULL) {
         // 2. Crear las dos tareas
         //La tarea que lee la UART antena tiene mas prioridad que la que consume los TAGs recividos
-        xTaskCreate(serialTask,   "Task_Send", 2048*4, NULL, 2, NULL);
+        xTaskCreate(serialTaskTest,   "Task_Send", 2048*4, NULL, 2, NULL);
         xTaskCreate(TAGTask, "Task_Recv", 2048*4, NULL, 1, NULL);
     } else {
         write_register(SERIAL_TASK_STATE,1);
@@ -1354,10 +1374,10 @@ void cargarArchivoConfiguracion(){
 
     int crc_state = buscarConfiguracion("CONFIG.TXT", "MODO_CRC");
     if(crc_state>0){
-        write_register(MODO_CRC_ENABLED,1);
+        write_register(MODO_CRC_ENABLED_SD,1);
         ESP_LOGI("MAIN", "MODO CRC HABILITADO");
     }else{
-        write_register(MODO_CRC_ENABLED,0);
+        write_register(MODO_CRC_ENABLED_SD,0);
         ESP_LOGI("MAIN", "MODO CRC DESHABILITADO");
     }
 
@@ -1560,5 +1580,382 @@ void ledAntenaConfiguradaTask(void* pvParameters){
         if(read_register(ANTENA_INITIALIZED)!=0xFF)
             write_register(DO_4_STATE,1);
         vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
+
+
+
+
+
+/* ============================================================================
+ * Deteccion del protocolo de la antena (Encompass 4)
+ * Referencias: E4 Reader System Guide, cap. 6 (ECP), 7-5 (#00/#01)
+ *
+ *  1) Pasivo: espera T_DETECCION_PASIVA_MS la primera linea que mande la antena
+ *     (sign-on o tag). Si trae secuencia y CRC validos -> ECP (y se ACKea si es par).
+ *     Si es una linea de texto sin CRC valido -> BASICO.
+ *  2) Activo (si no llego nada): "#01\r" en basico; si contesta Done -> BASICO.
+ *     Si no, "#1 01 <CRC>\r" en ECP; si contesta "#1Done..<CRC>" -> ECP.
+ *     Basico va PRIMERO: un lector en basico interpretaria "#1011643" como 101N
+ *     (2 bits de stop). Un lector en ECP descarta "#01\r" sin responder (6-13).
+ *     Despues se manda #00 para dejar la antena en modo datos.
+ * ==========================================================================*/
+
+
+
+#define T_DETECCION_PASIVA_MS   3000    // espera del primer mensaje espontaneo
+#define T_RESPUESTA_CMD_MS      1000    // espera de Done/Error a un comando
+#define REINTENTOS_DETECCION    3       // rondas de deteccion activa
+
+static char seq_host = '1';             // secuencia impar del host para ECP: 1,3,5..F
+
+/* ---------------------------------------------------------------------------
+ * Capa de linea: devuelve la proxima linea SIN '#' y SIN CR/LF, o -1 por timeout.
+ * Un '#' en medio de la linea reinicia la captura (manual 6-6): descarta basura de
+ * arranque y el eco en basico ("6140\r#Done" -> "Done").
+ * -------------------------------------------------------------------------*/
+static int leerLineaAntena(char *out, int max, int timeout_ms)
+{
+    int n = 0;
+    bool en_msg = false;
+    int64_t t_fin = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+
+    while (esp_timer_get_time() < t_fin) {
+        uint8_t c;
+        if (myReadUart(UART_ANTENA, &c, 1, 10) != 1) continue;
+        if (c == START_CHARACTER) { en_msg = true; n = 0; continue; }
+        if (!en_msg) continue;
+        if (c == '\n') {
+            if (n > 0 && out[n - 1] == '\r') n--;
+            if (n == 0) continue;
+            out[n] = 0;
+            write_register(WATCH_UART, 1);
+            return n;
+        }
+        if (n < max - 1) out[n++] = (char)c;
+        else n = 0;                                    // linea demasiado larga: descarto
+    }
+    return -1;
+}
+
+static bool esHexMayus(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
+}
+
+/* true si la linea tiene formato ECP: <seq hex><datos><CRC 4 hex> con CRC correcto */
+static bool esTramaECP(char *l, int len)
+{
+    if (len < 6 || !esHexMayus(l[0])) return false;
+    uint16_t crc_rx = extractMiCrc((uint8_t *)l + len - 4, 4);
+    char aux = l[len - 4];
+    l[len - 4] = 0;
+    uint16_t crc_calc = calccrc((uint8_t *)l);
+    l[len - 4] = aux;
+    return crc_calc == crc_rx;
+}
+
+/* Arma y envia un comando en el protocolo indicado */
+static void enviarComandoAntena(modo_antena_t modo, const char *cmd)
+{
+    char tx[40];
+    if (modo == MODO_ANTENA_ECP) {
+        char cuerpo[28];
+        snprintf(cuerpo, sizeof(cuerpo), "%c%s", seq_host, cmd);
+        snprintf(tx, sizeof(tx), "#%s%04X\r", cuerpo, calccrc((uint8_t *)cuerpo)); // CRC sin '#'
+    } else {
+        snprintf(tx, sizeof(tx), "#%s\r", cmd);
+    }
+    myWriteUart(UART_ANTENA, tx, strlen(tx));
+}
+
+/* Espera Done/Error. En ECP solo acepta respuestas con NUESTRA secuencia y CRC OK.
+ * Los asincronos ECP (seq par) que lleguen mientras tanto se ACKean. */
+static resp_antena_t esperarRespuestaAntena(modo_antena_t modo, int timeout_ms)
+{
+    char l[MAX_UART_BUFFER_SIZE];
+    int64_t t_fin = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+
+    for (;;) {
+        int restante = (int)((t_fin - esp_timer_get_time()) / 1000);
+        if (restante <= 0) return RESP_TIMEOUT;
+        int len = leerLineaAntena(l, sizeof(l), restante);
+        if (len < 0) return RESP_TIMEOUT;
+
+        if (modo == MODO_ANTENA_ECP) {
+            if (esTramaECP(l, len) && (hexchar_to_val(l[0]) & 0x01) == 0) {
+                sendConfirmation(l[0], ACK_SEQUENCE);           // asincrono: ACK y sigo esperando
+                continue;
+            }
+            if (l[0] != seq_host) continue;                     // no es respuesta a mi comando
+            if (strstr(l, "Error")) return RESP_ERROR;          // "#nError" viene sin CRC (6-11)
+            if (esTramaECP(l, len) && strstr(l, "Done")) {
+                seq_host = val_to_hexchar((hexchar_to_val(seq_host) + 2) & 0x0F);   // 1,3,..F,1
+                return RESP_DONE;
+            }
+        } else {
+            if (strstr(l, "Done"))  return RESP_DONE;
+            if (strstr(l, "Error")) return RESP_ERROR;
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Deteccion del modo. Siempre retorna: BASICO, ECP o FALLO.
+ * Deja la antena en modo datos.
+ * -------------------------------------------------------------------------*/
+modo_antena_t detectarModo(void)
+{
+    char l[MAX_UART_BUFFER_SIZE];
+
+    /* 1) Pasivo: primer mensaje espontaneo (sign-on o tag) */
+    int len = leerLineaAntena(l, sizeof(l), T_DETECCION_PASIVA_MS);
+    if (len > 0) {
+        ESP_LOGI("Deteccion", "Primer mensaje: [%s]", l);
+        if (esTramaECP(l, len)) {
+            if ((hexchar_to_val(l[0]) & 0x01) == 0)
+                sendConfirmation(l[0], ACK_SEQUENCE);   // sin ACK el lector lo reenvia cada 12.7 s
+            ESP_LOGI("Deteccion", "Modo ECP (pasivo)");
+            return MODO_ANTENA_ECP;
+        }
+        ESP_LOGI("Deteccion", "Modo basico (pasivo)");
+        return MODO_ANTENA_BASICO;
+    }
+
+    /* 2) Activo: la antena no mando nada */
+    for (int i = 0; i < REINTENTOS_DETECCION; i++) {
+        //Sospecho que estoy en modo basico
+        enviarComandoAntena(MODO_ANTENA_BASICO, "01");
+        if (esperarRespuestaAntena(MODO_ANTENA_BASICO, T_RESPUESTA_CMD_MS) == RESP_DONE) {
+            enviarComandoAntena(MODO_ANTENA_BASICO, "00");          // vuelvo a modo datos
+            if (esperarRespuestaAntena(MODO_ANTENA_BASICO, T_RESPUESTA_CMD_MS) != RESP_DONE)
+                ESP_LOGE("Deteccion", "Sin Done al #00 (basico)");
+            ESP_LOGI("Deteccion", "Modo basico (activo)");
+            return MODO_ANTENA_BASICO;
+        }
+
+        enviarComandoAntena(MODO_ANTENA_ECP, "01");
+        if (esperarRespuestaAntena(MODO_ANTENA_ECP, T_RESPUESTA_CMD_MS) == RESP_DONE) {
+            enviarComandoAntena(MODO_ANTENA_ECP, "00");
+            if (esperarRespuestaAntena(MODO_ANTENA_ECP, T_RESPUESTA_CMD_MS) != RESP_DONE)
+                ESP_LOGE("Deteccion", "Sin Done al #00 (ECP)");
+            ESP_LOGI("Deteccion", "Modo ECP (activo)");
+            return MODO_ANTENA_ECP;
+        }
+        ESP_LOGI("Deteccion", "Sin respuesta, reintento %d", i + 1);
+    }
+
+    ESP_LOGE("Deteccion", "La antena no responde");
+    return MODO_ANTENA_FALLO;
+}
+
+/* ============================================================================
+ * Lectura de tags (reemplaza a leerTramas). Va DESPUES de detectarModo.c en el
+ * mismo archivo: usa leerLineaAntena, esTramaECP y modo_antena_t.
+ *
+ * Bloqueante: se queda leyendo y RETORNA para volver a detectar cuando:
+ *   - llega un sign-on ("Model E4..."): la antena se reinicio
+ *   - pasan T_SIN_DATOS_MS sin ninguna linea (reemplaza al watch_dog_serialTask)
+ *   - en ECP llegan MAX_CRC_MALOS tramas seguidas sin CRC valido (cambiaron el modo a mano)
+ * Si en basico llega una trama ECP valida, cambia *modo a ECP sin salir.
+ * ==========================================================================*/
+#define T_SIN_DATOS_MS   (15 * 60 * 1000)   // 15 min sin datos -> re-detecto
+#define MAX_CRC_MALOS    6
+
+typedef enum : uint8_t {
+    FIN_SIGN_ON    = 1,
+    FIN_SIN_DATOS  = 2,
+    FIN_CAMBIO_MODO = 3
+} fin_lectura_t;
+
+fin_lectura_t leerTags(modo_antena_t *modo)
+{
+    char linea[MAX_UART_BUFFER_SIZE];
+    char trama[MAX_UART_BUFFER_SIZE + 1];
+    uint8_t crc_malos = 0;
+
+    for (;;) {
+        int len = leerLineaAntena(linea, sizeof(linea), T_SIN_DATOS_MS);
+        if (len < 0) {
+            ESP_LOGE("leerTags", "Sin datos de la antena");
+            return FIN_SIN_DATOS;
+        }
+
+        bool ecp_ok = esTramaECP(linea, len);
+        bool impar  = esHexMayus(linea[0]) && (hexchar_to_val(linea[0]) & 0x01);
+
+        /* Basico pero llega ECP valido: alguien activo ECP a mano */
+        if (*modo == MODO_ANTENA_BASICO && ecp_ok && !impar) {
+            ESP_LOGI("leerTags", "Trama ECP en modo basico: paso a ECP");
+            *modo = MODO_ANTENA_ECP;
+            write_register(MODO_CRC_ENABLED, 1);
+        }
+
+        if (*modo == MODO_ANTENA_ECP) {
+            if (impar) continue;                         // respuesta a un comando: no es tag, sin ACK
+            if (!ecp_ok) {
+                if (++crc_malos >= MAX_CRC_MALOS) {
+                    ESP_LOGE("leerTags", "%d tramas sin CRC valido: re-detecto", crc_malos);
+                    return FIN_CAMBIO_MODO;
+                }
+                if (esHexMayus(linea[0]))
+                    sendConfirmation(linea[0], NACK_SEQUENCE);   // pido retransmision
+                continue;
+            }
+            crc_malos = 0;
+            sendConfirmation(linea[0], ACK_SEQUENCE);
+            linea[len - 4] = 0;                          // saco el CRC
+        }
+
+        if (strstr(linea, "Model E4") != NULL) {         // sign-on: la antena se reinicio
+            ESP_LOGI("leerTags", "Sign-on recibido: re-detecto");
+            return FIN_SIGN_ON;
+        }
+
+        /* procesarDatosTAG saltea el primer caracter: en ECP es la secuencia,
+           en basico le antepongo el '#' para mantener el mismo formato */
+        if (*modo == MODO_ANTENA_ECP) {
+            strncpy(trama, linea, sizeof(trama) - 1);
+        } else {
+            trama[0] = START_CHARACTER;
+            strncpy(trama + 1, linea, sizeof(trama) - 2);
+        }
+        trama[sizeof(trama) - 1] = 0;
+        enviarTrama(trama);
+    }
+}
+
+
+
+/* ============================================================================
+ * Fase 2: configuracion / reset de fabrica. Va DESPUES de detectarModo.c y
+ * ANTES de leerTags.c en main.c (usa enviarComandoAntena, esperarRespuestaAntena,
+ * seq_host y modo_antena_t).
+ *
+ *  - MODO_RESET=1 (SD): #01 -> #66F -> #01 -> #6140 -> #00
+ *      66F carga fabrica: basico, eco ON, XON/XOFF ON y MODO DATOS (tabla 8-2),
+ *      por eso hace falta el segundo #01.
+ *  - MODO_CRC=1 (SD) y la antena en basico: #01 -> #6140 -> #611 -> #00(ECP)
+ *      La antena contesta el Done en el protocolo viejo y cambia en el acto (6-12).
+ *  - En cualquier otro caso no se toca la antena.
+ * Siempre retorna. *modo queda con el protocolo real de la antena.
+ * ==========================================================================*/
+#define T_RESPUESTA_LARGA_MS   3000   // 66F y 611: escriben parametros
+#define REINTENTOS_CMD         3
+
+typedef enum : uint8_t {
+    CONFIG_OK          = 0,   // seguir a leerTags
+    CONFIG_FALLO       = 1,   // volver a detectar
+    CONFIG_RESET_OK    = 2,   // reset de fabrica terminado
+    CONFIG_RESET_FALLO = 3
+} resultado_config_t;
+
+/* Comando normal: reintenta con la MISMA secuencia si no hay respuesta (6-14) */
+static resp_antena_t comandoAntena(modo_antena_t modo, const char *cmd)
+{
+    for (int i = 0; i < REINTENTOS_CMD; i++) {
+        enviarComandoAntena(modo, cmd);
+        resp_antena_t r = esperarRespuestaAntena(modo, T_RESPUESTA_CMD_MS);
+        if (r != RESP_TIMEOUT) return r;
+        ESP_LOGI("Config", "Sin respuesta a #%s, reintento %d", cmd, i + 1);
+    }
+    return RESP_TIMEOUT;
+}
+
+/* Comando que cambia el protocolo (66F, 611, 610): un solo envio, porque si el Done
+ * se pierde y lo reenvio, la antena ya esta en el otro protocolo y lo interpretaria mal.
+ * La respuesta se acepta en cualquier formato ("Done", "3Done 8504"). */
+static resp_antena_t comandoCambioProtocolo(modo_antena_t modo, const char *cmd)
+{
+    enviarComandoAntena(modo, cmd);
+    resp_antena_t r = esperarRespuestaAntena(MODO_ANTENA_BASICO, T_RESPUESTA_LARGA_MS);
+    if (modo == MODO_ANTENA_ECP && r == RESP_DONE)
+        seq_host = val_to_hexchar((hexchar_to_val(seq_host) + 2) & 0x0F);
+    return r;
+}
+
+static resultado_config_t resetearAntena(modo_antena_t *modo)
+{
+    ESP_LOGI("Config", "Reset de fabrica (antena en %s)", *modo == MODO_ANTENA_ECP ? "ECP" : "basico");
+
+    if (comandoAntena(*modo, "01") != RESP_DONE)                 { ESP_LOGE("Config", "Fallo #01");    return CONFIG_RESET_FALLO; }
+    if (comandoCambioProtocolo(*modo, "66F") != RESP_DONE)       { ESP_LOGE("Config", "Fallo #66F");   return CONFIG_RESET_FALLO; }
+    *modo = MODO_ANTENA_BASICO;                                  // tabla 8-2
+    write_register(MODO_CRC_ENABLED, 0);
+    if (comandoAntena(*modo, "01") != RESP_DONE)                 { ESP_LOGE("Config", "Fallo #01 post 66F"); return CONFIG_RESET_FALLO; }
+    if (comandoAntena(*modo, "6140") != RESP_DONE)               { ESP_LOGE("Config", "Fallo #6140");  return CONFIG_RESET_FALLO; }
+    if (comandoAntena(*modo, "00") != RESP_DONE)                 { ESP_LOGE("Config", "Fallo #00");    return CONFIG_RESET_FALLO; }
+
+    ESP_LOGI("Config", "Reset de fabrica OK");
+    return CONFIG_RESET_OK;
+}
+
+static resultado_config_t activarECP(modo_antena_t *modo)
+{
+    ESP_LOGI("Config", "Activando ECP");
+
+    if (comandoAntena(*modo, "01") != RESP_DONE)                 { ESP_LOGE("Config", "Fallo #01");   return CONFIG_FALLO; }
+    if (comandoAntena(*modo, "6140") != RESP_DONE)               { ESP_LOGE("Config", "Fallo #6140"); return CONFIG_FALLO; }  // XON/XOFF off (7-31)
+    if (comandoCambioProtocolo(*modo, "611") != RESP_DONE)       { ESP_LOGE("Config", "Fallo #611");  return CONFIG_FALLO; }
+    *modo = MODO_ANTENA_ECP;
+    write_register(MODO_CRC_ENABLED, 1);
+    if (comandoAntena(*modo, "00") != RESP_DONE)                 { ESP_LOGE("Config", "Fallo #00 (ECP)"); return CONFIG_FALLO; }  // guarda en NVRAM
+
+    ESP_LOGI("Config", "ECP activado");
+    return CONFIG_OK;
+}
+
+resultado_config_t configurarAntenaModo(modo_antena_t *modo)
+{
+    // Espero a que se lea CONFIG.TXT
+    while (read_register(MODO_RESET) == 0xFF || read_register(MODO_CRC_ENABLED_SD) == 0xFF)
+        vTaskDelay(pdMS_TO_TICKS(200));
+
+    if (read_register(MODO_RESET) == 1)
+        return resetearAntena(modo);
+
+    if (read_register(MODO_CRC_ENABLED_SD) == 1 && *modo == MODO_ANTENA_BASICO)
+        return activarECP(modo);
+
+    return CONFIG_OK;     // ya esta como se pidio (o MODO_CRC=0: no se toca)
+}
+
+
+
+
+
+/* ---- Tarea ---- */
+void serialTaskTest(void *pvParameters)
+{
+    modo_antena_t modo;
+    ESP_LOGI("SerialTask", "Start");
+
+    for (;;) {
+        write_register(ANTENA_INITIALIZED, 0x02);            // detectando/configurando
+        modo = detectarModo();
+        if (modo == MODO_ANTENA_FALLO) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        write_register(MODO_CRC_ENABLED, modo == MODO_ANTENA_ECP ? 1 : 0);
+
+        // Fase 2: configuracion / reset
+        if (read_register(MODO_RESET) == 1)
+            write_register(MODO_RESET_ESTADO, 0x01);         // reset en curso
+        resultado_config_t rc = configurarAntenaModo(&modo);
+        if (rc == CONFIG_RESET_OK || rc == CONFIG_RESET_FALLO) {
+            write_register(MODO_RESET_ESTADO, rc == CONFIG_RESET_OK ? 0x02 : 0x03);
+            // Igual que antes: la tarea queda quieta hasta reiniciar (sacar MODO_RESET de la SD)
+            for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+        if (rc == CONFIG_FALLO) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;                                        // vuelvo a detectar
+        }
+        write_register(ANTENA_INITIALIZED, 0x01);            // leyendo tags
+
+        fin_lectura_t fin = leerTags(&modo);
+        ESP_LOGI("SerialTask", "Fin de lectura (%d), vuelvo a detectar", fin);
     }
 }
