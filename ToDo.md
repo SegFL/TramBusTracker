@@ -38,3 +38,5 @@ En modo CRC si fuerzo una salida de rele desde la consola se activa y sobreescri
 
 
 Cuando no tengo SD no funciona el bridge, si hay una sd vacia funciona.
+
+Cuando hay un tag al encender el trambustracker con la sd para resetear falla.Repeptitivo

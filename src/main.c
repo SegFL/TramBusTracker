@@ -162,17 +162,12 @@ void app_main() {
     //Cambia el nivel de detalle de los mensajes impresos por la consola
     esp_log_level_set("*", ESP_LOG_NONE);
 
-    //Si el usario envia la secuencia de debug enciendo los logs de errores
-    if(debugSequence()==true){
 
-        debugConsoleEnabled=true;
-        write_register(FLAG_DEBUG_0,1);
-        
-        //esp_log_level_set("*", CONFIG_LOG_MAXIMUM_LEVEL_DEBUG);
+    initUartAntena();
+    initUartBridge();
 
-        esp_log_level_set("*", ESP_LOG_VERBOSE);
 
-    }
+
 
     ESP_LOGI("FIRMWARE", "Firmware version: %s", FIRMWARE_VERSION);
     //Primero necestio los pine sdigital habilitados porque los uso para ver si inicilizo la sd card o no
@@ -233,6 +228,21 @@ void app_main() {
 
     //Creo la tarea, para supervisar la UART
     xTaskCreate(watch_dog_serialTask,"watch",1024,NULL,3,NULL);//CON 512 NO fUNCIONA, PROBAR CON 1024
+
+
+
+        //Si el usario envia la secuencia de debug enciendo los logs de errores
+    if(debugSequence()==true){
+
+        debugConsoleEnabled=true;
+        write_register(FLAG_DEBUG_0,1);
+        
+        //esp_log_level_set("*", CONFIG_LOG_MAXIMUM_LEVEL_DEBUG);
+
+        esp_log_level_set("*", ESP_LOG_VERBOSE);
+
+    }
+
 
     while(1){
 
@@ -1073,6 +1083,7 @@ unsigned char configurarAntena(){
                             if((rx_buffer[0]=='0' && rx_buffer[1]=='M')){
                                 //Pisa el valor de la SD
                                     write_register(MODO_CRC_ENABLED,1);
+                                    sendConfirmation(rx_buffer[0], ACK_SEQUENCE);
                                     ESP_LOGI("Configuracion","La antena ya estaba en modo CRC");
                                     return 1;
                             }
@@ -1448,8 +1459,8 @@ void transmitUartBridgeTASK(void* pvParameters){
 
     bool debug_state=true;
 
-    initUartAntena();
-    initUartBridge();
+//    initUartAntena();
+//    initUartBridge();
 
 
     for(;;){
